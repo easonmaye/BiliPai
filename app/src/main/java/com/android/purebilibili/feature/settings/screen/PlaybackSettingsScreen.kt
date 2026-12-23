@@ -385,6 +385,32 @@ private fun PlaybackSettingsContent(
 
                         AppPreferenceDivider()
 
+                        // 🎫 无限试用会员画质（实验性：默认开启，可随时关闭）
+                        run {
+                            val trialVipQualityEnabled by remember(context) {
+                                com.android.purebilibili.core.store.SettingsManager.getTrialVipQuality(context)
+                            }.collectAsStateWithLifecycle(initialValue = true)
+                            AppSwitchPreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.AUTO_HIGHEST_QUALITY),
+                                title = "无限试用会员画质（实验）",
+                                subtitle = if (trialVipQualityEnabled) {
+                                    "默认开启：非大会员时向播放接口申请试看流，不保证生效"
+                                } else {
+                                    "已关闭：完全走原生播放逻辑"
+                                },
+                                checked = trialVipQualityEnabled,
+                                onCheckedChange = { enabled ->
+                                    scope.launch {
+                                        com.android.purebilibili.core.store.SettingsManager
+                                            .setTrialVipQuality(context, enabled)
+                                    }
+                                },
+                                iconTint = AppContentColors.secondaryText()
+                            )
+                        }
+
+                        AppPreferenceDivider()
+
 SettingsItemAnchor("playback.wifi_quality") {
                         SettingsSingleChoicePreference(
                             icon = rememberSettingsSemanticIcon(SettingsIconRole.WIFI_PLAYBACK_QUALITY),

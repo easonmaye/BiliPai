@@ -5528,6 +5528,26 @@ private val KEY_APP_FONT_WEIGHT = intPreferencesKey("app_font_weight")
             .getBoolean("auto_highest_quality", false)
     }
 
+    // --- 🎫 无限试用会员画质 (实验性，默认开启；非大会员时向 App gRPC 播放接口申请试看流) ---
+    internal val KEY_TRIAL_VIP_QUALITY = booleanPreferencesKey("trial_vip_quality")
+
+    fun getTrialVipQuality(context: Context): Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[KEY_TRIAL_VIP_QUALITY] ?: true }.distinctUntilChanged()  // 默认开启
+
+    suspend fun setTrialVipQuality(context: Context, value: Boolean) {
+        editSettingsAndCommitPrefs(
+            context, "quality_settings",
+            editSettings = { this[KEY_TRIAL_VIP_QUALITY] = value },
+            editPrefs = { putBoolean("trial_vip_quality", value) },
+        )
+        com.android.purebilibili.core.util.Logger.d("SettingsManager", "🎫 无限试用会员画质: $value")
+    }
+
+    fun getTrialVipQualitySync(context: Context): Boolean {
+        return context.getSharedPreferences("quality_settings", Context.MODE_PRIVATE)
+            .getBoolean("trial_vip_quality", true)
+    }
+
     // --- Video Codec Preference (Default: HEVC/hev1) ---
     // Values: "avc1" (AVC), "hev1" (HEVC), "av01" (AV1)
     fun getVideoCodec(context: Context): Flow<String> = context.settingsDataStore.data

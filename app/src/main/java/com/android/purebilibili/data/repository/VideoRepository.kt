@@ -12,6 +12,7 @@ import com.android.purebilibili.core.network.NetworkModule
 import com.android.purebilibili.core.network.TokenRefreshHelper
 import com.android.purebilibili.core.network.WbiKeyManager
 import com.android.purebilibili.core.network.WbiUtils
+import com.android.purebilibili.core.network.grpc.PlayViewUniteTrialApi
 import com.android.purebilibili.core.store.AccountSessionIdentity
 import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.core.store.TokenManager
@@ -1738,7 +1739,18 @@ object VideoRepository {
         audioLang: String? = null,
         requestKind: PlayUrlRequestKind
     ): PlayUrlFetchResult? {
-        val payload = fetchPlayUrlWithWbiInternal(bvid, cid, targetQn, audioLang) ?: return null
+        // 🎫 无限试用会员画质（实验）：命中时优先用 gRPC 试看流，不满足验收条件则按原逻辑回退
+        var trialPayload = fetchTrialVipQualityPlayback(bvid, cid, targetQn, audioLang)
+        if (trialPayload != null) {
+            val trialDashIds = trialPayload.playableVideoQualityIds()
+            if (!shouldAcceptAppApiResultForTargetQuality(requestKind, targetQn, trialPayload.quality, trialDashIds)) {
+                com.android.purebilibili.core.util.Logger.w(
+                    "VideoRepo", " Trial playurl rejected by acceptance check: requested=$targetQn returned=${trialPayload.quality} playable=$trialDashIds"
+                )
+                trialPayload = null
+            }
+        }
+        val payload = trialPayload ?: fetchPlayUrlWithWbiInternal(bvid, cid, targetQn, audioLang) ?: return null
         val dashIds = payload.playableVideoQualityIds()
         if (!shouldAcceptAppApiResultForTargetQuality(requestKind, targetQn, payload.quality, dashIds)) {
             com.android.purebilibili.core.util.Logger.w(
@@ -1747,6 +1759,46 @@ object VideoRepository {
             return null
         }
         return PlayUrlFetchResult(payload, PlayUrlSource.DASH)
+    }
+
+    /**
+     * 「无限试用会员画质」实验通道：
+     * 非大会员 + 已登录 + 开关开启时，改走 App 的 PlayViewUnite gRPC 接口并带 is_need_trial，
+     * 任何失败都返回 null，由调用方回退到原来的 Web 播放链接口。
+     */
+    private suspend fun fetchTrialVipQualityPlayback(
+        bvid: String,
+        cid: Long,
+        targetQn: Int,
+        audioLang: String? = null,
+    ): PlayUrlData? {
+        if (!audioLang.isNullOrEmpty()) return null
+        val context = NetworkModule.appContext ?: return null
+        if (!SettingsManager.getTrialVipQualitySync(context)) return null
+        if (isPlaybackVip() || !isPlaybackLoggedIn()) return null
+        val accountScope = videoPlaybackAccountScope()
+        return try {
+            val data = PlayViewUniteTrialApi.fetchTrialPlayUrl(bvid, cid, targetQn)
+            if (accountScope != videoPlaybackAccountScope()) {
+                throw CancellationException("Playback account changed")
+            }
+            if (data == null) {
+                com.android.purebilibili.core.util.Logger.w(
+                    "VideoRepo", "Trial playurl empty reply: bvid=$bvid cid=$cid qn=$targetQn"
+                )
+            } else {
+                com.android.purebilibili.core.util.Logger.d(
+                    "VideoRepo",
+                    "Trial playurl ok: qn=$targetQn quality=${data.quality} playable=${data.playableVideoQualityIds()}"
+                )
+            }
+            data
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            com.android.purebilibili.core.util.Logger.w("VideoRepo", "Trial playurl failed, fallback to web: ${e.message}")
+            null
+        }
     }
 
     /**
