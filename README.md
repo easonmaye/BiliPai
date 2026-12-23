@@ -1,139 +1,137 @@
-<div align="center">
+# BiliPai「无限试用会员画质」实验补丁（fork 改源码版）
 
-<img src="docs/images/233娘.jpeg" height="96" alt="BiliPai" />
+这是把修改版 B 站 APK 里内置的 BiliRoamingX `TrialQualityPatch`（设置项「无限试用会员画质」）搬到 BiliPai 源码里的实验实现。
 
-# BiliPai
+**它不是 BiliPai 可导入的 BPX 插件**——BiliPai 的插件体系（BPX v2 / JSON 规则 / 内容源插件 / 源码级原生插件 SDK）都没有改播放请求或画质鉴权的钩子，所以只能改源码。功能默认开启，可在设置里自由关闭。
 
-**原生、纯净、可扩展的第三方 BiliBili Android 客户端**
+## 原理（与 BiliRoamingX 对应）
 
-[简体中文](README.md) · [English](README_EN.md)
 
-<img src="https://img.shields.io/badge/Source-0.15.0%20%28692%29-007AFF?style=flat-square" alt="Source 0.15.0 (692)" />
-<img src="https://img.shields.io/badge/Android-8.0%2B-34C759?style=flat-square" alt="Android 8.0+" />
-<img src="https://img.shields.io/badge/License-GPLv3-FF3B30?style=flat-square" alt="GPLv3" />
 
-[下载](#下载与安装) · [Wiki](https://github.com/jay3-yy/BiliPai/wiki) · [Telegram 频道](https://t.me/bilipai666) · [Telegram 交流群](https://t.me/bilipai888/1)
+| BiliRoamingX                                                                                 | 本补丁                                                                                                                                |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `PlayViewUniteReq.vod.is_need_trial = true`                                                  | `PlayViewUniteTrialApi.buildPlayViewUniteTrialRequest` 在 `vod`(field 1) 里写 `is_need_trial`(field 11) = true，`fnval=4048`、`fourk=1` |
+| `TrialQualityPatch.makeVipFree`：把 `stream_info.need_vip` 的流改成 `vip_free`，并清掉 `qn_trial_info` | 解析 `PlayViewUniteReply.vod_info.stream_list` 时一律 `needVip = false`；BiliPai 本身不解析 `qn_trial_info`、没有试看倒计时，所以无需清                     |
 
-</div>
+触发条件（`VideoRepository.fetchTrialVipQualityPlayback`）：
 
-基于 Kotlin 与 Jetpack Compose 打造，支持视频、番剧、直播、动态、消息与离线缓存，适配手机、平板与折叠屏。
+已登录 + 非大会员 + 开关开启 + 没有 AI 原声（`audioLang` 为空）。
 
-## 主要功能
+任何异常 / 服务端没给目标档位都会**自动回退**到原来的 Web `playurl`（`fetchPlayUrlWithWbiInternal`），关闭开关时完全等于原生逻辑。
 
-| 功能 | 说明 |
-| --- | --- |
-| 视频播放 | DASH、高清画质、弹幕、手势、倍速、播放记忆、后台播放与画中画 |
-| 听视频 | 沉浸式与黑胶模式、歌词、队列、定时关闭、系统媒体控制与 Android Auto |
-| 桌面小组件 | 当前标题、播放控制、音频续播，以及稍后再看与搜索快捷入口 |
-| 字幕与笔记 | 本地字幕导入导出、样式与时间调整；私有笔记、时间点与 AI 总结草稿 |
-| 番剧与直播 | 追番、自适应选集、大屏分栏与横屏布局；直播分区与实时弹幕 |
-| 动态与消息 | 关注动态、评论回复、图片预览与私信 |
-| 搜索与缓存 | 视频、UP 主与番剧搜索；离线下载、断点续传与本地播放 |
-| 外观与布局 | Google Material 3、Miuix、可选液态玻璃与弹性动效、动态取色、首页规则网格与大屏布局 |
-| 扩展能力 | 插件、DLNA / Google Cast 投屏、WebDAV 设置备份 |
+## 改了哪些文件
 
-部分画质需要登录或相应账号权限。外观、播放、弹幕与后台行为可在设置中调整。桌面小组件与车载入口见[系统媒体使用说明](docs/wiki/SYSTEM_MEDIA.md)。
 
-## 界面预览
 
-<div align="center">
+| 文件                                                          | 说明                                                                                          |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `core-data/.../core/network/grpc/PlayViewUniteTrialApi.kt`  | **新增**。手写 protobuf 编解码（复用 BiliPai 现成的 `ProtoWire` / `BiliGrpcClient`，没有引入 26MB 的 bapis jar） |
+| `app/.../core/store/SettingsManager.kt`                     | 新增 `trial_vip_quality` 开关（DataStore + SharedPreferences 同步缓存，默认 `true`）                     |
+| `app/.../feature/settings/screen/PlaybackSettingsScreen.kt` | 播放设置 → 「网络与画质」分组里加了一个开关「无限试用会员画质（实验）」                                                       |
+| `app/.../data/repository/VideoRepository.kt`                | `fetchWebPlayback` 里优先走试看通道，失败回退 Web                                                        |
 
-**液态玻璃设计，贯穿全局**
+`patched-files/` 下是这 4 个文件的完整改后版本；`BiliPai-trial-vip-quality.patch` 是对上游 `main` 的 unified diff。
 
-截图仅展示部分界面下的液态玻璃效果。
+## 怎么用
 
-<img src="docs/images/screenshot-glass-1.png" height="400" alt="BiliPai 首页" />
-<img src="docs/images/screenshot-glass-2.png" height="400" alt="BiliPai 外观设置" />
-<img src="docs/images/screenshot-glass-3.png" height="400" alt="BiliPai 视频详情" />
-<img src="docs/images/screenshot-glass-4.png" height="400" alt="BiliPai 搜索" />
+### 方式 A：直接覆盖（最省事）
 
-</div>
 
-界面随版本、主题和设备尺寸有所不同。
 
-截图之外，应用还提供弹幕轻触快捷操作、竖屏上滑全屏与动态环境光、听视频、AI 总结笔记、字幕导入导出、插件扩展、DLNA / Google Cast 投屏与 WebDAV 设置备份等；部分功能与 Android 版本相关。
+1. fork 或 clone `jay3-yy/BiliPai`（本补丁基于 2026-12 的 main，README 版本号 0.14.6 / 687）。
 
-## 下载与安装
+2. 把 `patched-files/` 下的目录结构整体拷进仓库根目录，覆盖同名文件。
 
-从 [Telegram 频道](https://t.me/bilipai666) 获取安装包与发布说明，交流反馈可加入 [Telegram 群组](https://t.me/bilipai888/1)。
+3. 构建。
 
-- 系统要求：Android 8.0+
-- 登录方式：TV 扫码、密码、短信验证码或 Cookie 导入
-- 安装 APK 时需允许对应来源安装应用
+### 方式 B：打补丁
 
-## 插件
 
-内置空降助手、去广告、Anime4K、弹幕增强、夜间护眼、推荐与投屏等插件，并提供多种扩展方式：
 
-- JSON / `.bp` 规则：通过 URL 导入，用于内容过滤与弹幕处理等。
-- `.bpx.js` / `.bpx.json` 外部扩展（BPX v2）：运行于独立进程 QuickJS 隔离沙盒（无登录 Cookie、精确域名白名单、连续异常自动熔断），支持视频详情伴侣、快捷菜单、播放器章节/字幕/弹幕轨道、首页透镜、评论净化、评论输入扩展键盘/表情包、内容管线与光学主题八大挂载槽；支持签名订阅源、本地文件、本地 `.zip` 表情包与粘贴源码/预览链接导入。
-- `.bilipai.js` 插件：在 QuickJS 沙盒中扩展内容源，支持直播源、影视目录与网页抓取。
-- `.bpskin` 皮肤包：导入背景、颜色与部分动效资源，不执行代码。
-
-在插件中心启用“去广告增强”，可在“视频标签屏蔽词”中添加、删除关键词，按视频实际标签过滤首页推荐、搜索结果和详情相关推荐。修改规则后刷新对应列表生效；未配置标签词时不增加标签请求。标签查询会合并同视频请求并限制并发，遇到失败或限流时退避；查询完成后会自动回填当前首页和相关推荐列表，失败或超时时保留未确认命中的视频。
-
-导入第三方扩展前，请审查源码与权限声明。官方插件市场与开发者文档已独立托管于 [BiliPai-Plugins](https://github.com/jay3-yy/BiliPai-Plugins)（默认已验签订阅源：`https://jay3-yy.github.io/BiliPai-Plugins/registry.json`）。仓库内说明见 [外部扩展开发指南](docs-site/reference/spec.md)、[官方扩展食谱](plugins/bpx-cookbook/)、[独立社区源模板](plugins/community-registry/README.md) 与 [传统 JS 插件脚手架](plugins/tools/create-plugin.js)。
-
-## 最近更新
-
-- 去广告增强支持视频标签屏蔽词；推荐卡片按播放尺寸显示「竖屏」标识；动态页可关闭顶部 UP 主头像栏。
-- 平板嵌入与全屏播放器共用横屏弹幕样式；播放器新增独立的加载与缓冲提示。
-- 短视频返回首页后重新进入时续接未浏览内容；未真实播放不再写入观看历史，返回详情不再停留在封面。
-- 评论翻译识别中文回复前缀与中外文混排，中文为主的评论不再出现翻译入口；楼中楼保持滚动位置，点赞状态不再回退。
-- 搜索输入单向同步查询，修复光标、选区与输入法组合文字被异步回写重置。
-- 全屏切小窗回首页释放方向锁；稍后再看卡片补齐移除操作，Miuix 悬浮底栏磨砂覆盖两种材质。
-
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。
-
-## 构建
-
-构建需要 JDK 21，以及 Android SDK Platform 37.0 和 37.2。
-
-```bash
-git clone https://github.com/jay3-yy/BiliPai.git
-cd BiliPai
-./gradlew :app:assembleDev
+```
+git apply --check BiliPai-trial-vip-quality.patch
+git apply BiliPai-trial-vip-quality.patch
 ```
 
-Miuix 依赖从 GitHub Packages 获取，需在本机 `~/.gradle/gradle.properties` 配置 `gpr.user`、`gpr.key`（或设置 `GITHUB_ACTOR`、`GITHUB_TOKEN`）。APK 输出至 `app/build/outputs/bilipai/dev/`。`app/google-services.json` 为可选配置，缺失时跳过 Firebase。
+### 构建
 
-## 参与贡献
 
-欢迎通过 [Issue](https://github.com/jay3-yy/BiliPai/issues/new/choose) 反馈问题、提出建议，也欢迎提交 [Pull Request](https://github.com/jay3-yy/BiliPai/pulls)，一起完善功能和翻译。
 
-## 致谢
+* 本机需要 **JDK 21** + **Android SDK Platform 37.0 和 37.2**（仓库 README 的构建要求）。
 
-- [Kotlin](https://kotlinlang.org/) — 开发语言与协程
-- [Jetpack Compose](https://developer.android.com/jetpack/compose) — 声明式 UI 框架
-- [AndroidX Media3](https://github.com/androidx/media) — Media3 / ExoPlayer 播放引擎
-- [FFmpeg](https://ffmpeg.org/) — 音频解码
-- [Room](https://developer.android.com/training/data-storage/room) / [DataStore](https://developer.android.com/topic/libraries/architecture/datastore) — 本地数据与偏好存储
-- [Retrofit](https://github.com/square/retrofit) / [OkHttp](https://github.com/square/okhttp) — 网络请求
-- [Coil](https://github.com/coil-kt/coil) — 图片加载
-- [Lottie](https://github.com/airbnb/lottie-android) — 矢量动画
-- [MaterialKolor](https://github.com/jordond/MaterialKolor) — 动态主题配色
-- [Compose Rich Editor](https://github.com/MohamedRejeb/Compose-Rich-Editor) — 富文本编辑
-- [DanmakuRenderEngine](https://github.com/bytedance/DanmakuRenderEngine) — 弹幕渲染引擎
-- [BiliBili-API-collect](https://github.com/SocialSisterYi/bilibili-API-collect) — B 站 API 文档
-- [大肥鱼消除计划](https://github.com/liyupi/dafeiyu-cleaner) — 评论区 AI 挂机账号识别规则
-- [BiliFlashDrop](https://github.com/BilibiliSponsorBlock/plugin) — 空降助手社区数据与 API，延续自 [原版 BiliBiliSponsorBlock](https://github.com/hanydd/BilibiliSponsorBlock)
-- [Miuix](https://github.com/compose-miuix-ui/miuix) — 界面组件库
-- [Haze](https://github.com/chrisbanes/haze) — 毛玻璃效果
-- [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) — 全局应用交互参考
-- [Bili Pilot](https://github.com/siwei-yuan/bili-pilot) — CDN 选线参考
-- [金标联盟（ITGSA）SharedViewKit](https://gitee.com/itgsa_sharedviewkit/SharedViewDemo) — 视频卡片系统级转场 SDK 与接入参考
-- 小米澎湃 OS 系统动效 — 卡片运动参数参考
+* 依赖里有从 GitHub Packages 拉的 Miuix，需要配置 `gpr.user` / `gpr.key`（或 `GITHUB_ACTOR` / `GITHUB_TOKEN`，token 要有 `read:packages`）。
 
-其余依赖与来源见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+* 产物在 `app/build/outputs/bilipai/dev/`（Debug 不需要 `google-services.json`；Release 需要）。
 
-## 许可证与声明
+* 或者直接 push 到自己的 GitHub fork，用仓库自带的 `.github/workflows/Build.yml`（里面有 `packages: read` 权限 + `GITHUB_TOKEN`）出包，省得本地装环境。
 
-本项目采用 [GPLv3](LICENSE)。分发时请遵守许可证，提供对应源代码并保留版权声明。
+* **签名与官方版不同，不能覆盖安装，需要先卸载官方 BiliPai**（或用不同 applicationId 共存）。
 
-本项目为非官方客户端，与 BiliBili 无隶属关系。内容版权归对应权利方所有，使用时请遵守相关法律法规与平台规则。登录信息保存在本地；使用统计可在设置中管理。
+> ⚠️ 我这边机器上没有 JDK / Android SDK / Gradle，
+>
+> **代码没有经过编译验证**
+>
+> 。如果编译报错，把报错贴给我，我按行改。
 
-<div align="center">
+## 小号验证步骤
 
-<sub>源码版本 0.15.0（692） · 更新于 2026-12-22 · Made by [YangY](https://x.com/YangY_0x00)</sub>
 
-</div>
+
+1. 装好自编译 APK，用小号登录（非大会员）。
+
+2. 设置 → 播放设置 → 网络与画质 → 确认「无限试用会员画质（实验）」是开着的（默认开）。
+
+3. 打开一个视频，画质菜单里选 1080P 高码率（112）/ 1080P 60 帧（116）/ 4K（120）。
+
+4. 看日志确认走的是哪条路：
+
+
+
+```
+adb logcat -s VideoRepo | findstr "Trial playurl"
+```
+
+
+
+* `Trial playurl ok: qn=112 quality=112 playable=[120, 116, 112, 80, ...]` → gRPC 通了，服务端下发了试看流。
+
+* `Trial playurl empty reply` → gRPC 通了但没解析出流（字段对不上，把 `PlayViewUniteTrialApi` 里的字段号 / 日志发我）。
+
+* `Trial playurl failed, fallback to web: ...` → gRPC 请求本身失败，看后面的异常信息。
+
+## 不生效时优先排查这几处
+
+
+
+1. **gRPC 网关**：现在用的是 `BiliGrpcClient` 的默认 `baseUrl = "https://app.bilibili.com"`（BiliPai 其它 gRPC 接口也用它）。如果失败，试 `https://grpc.biliapi.net`：
+
+
+
+```
+BiliGrpcClient.requestCancellable(
+    path = PLAY_VIEW_UNITE_PATH,
+    message = request,
+    profile = BiliGrpcProfile.ANDROID_SEARCH,
+    baseUrl = "https://grpc.biliapi.net",
+)
+```
+
+
+
+1. **客户端版本 profile**：用的是现有的 `ANDROID_SEARCH`（粉版 `android` 8.43.0 /build 8430300）。BiliRoamingX 用的是粉版 7.76.0；如果服务端按版本拒绝，在 `BiliGrpcProfile` 里加一个 `ANDROID_PINK("android", true, 7760700, "7.76.0", ...)` 换掉。
+
+2. **请求字段**：目前只带了 `vod.cid/qn/fnval/fourk/is_need_trial`、`spmid`、`from_spmid`、`bvid`，没带 `extra_content`、`play_ext`、`play_ctrl`。如果返回空 / 业务码报错，按错误码再补（`PlayViewUniteReply` 和各子消息的字段号都来自 BiliRoamingX 仓库里的 `grpc_apis.jar`）。
+
+3. **服务端不给试看**：BiliRoamingX 的说明也写了「只解决试用次数问题，能否试用取决于官方接口，仅支持粉版」。如果日志返回成功但 `playable` 里只有 80/64，说明服务端没给试看流，这个补丁在服务端层面就没法再推了。
+
+4. **试看时长**：如果实际播到几十秒被停，说明服务端在流本身做了截断（不是客户端计时），那种情况本补丁也解决不了。
+
+## 风险提醒
+
+
+
+* 违反 B 站用户协议，仅用小号验证，别用主号、别高频请求。
+
+* 服务端接口 / 风控一变就失效，需要自己跟。
+
+* 别把编译好的包公开分发（GPLv3 之外还有平台层面的风险）。
